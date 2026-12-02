@@ -8,7 +8,7 @@ from typing import cast
 from uuid import uuid4
 
 import uvicorn
-from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.base import RequestResponseEndpoint
@@ -38,6 +38,7 @@ from medical_desert.domain.models import (
     FacilityDetail,
     Geography,
     HealthResponse,
+    IdentityMode,
     OverrideRequest,
     ProductRole,
     ReferralRequest,
@@ -236,6 +237,22 @@ def actor(
     return provider.resolve(x_forwarded_user, x_forwarded_email)
 
 
+def require_private_workspace(config: Settings = Depends(settings)) -> None:
+    if config.identity_mode == IdentityMode.PUBLIC_DEMO:
+        raise ApplicationError(
+            ErrorCode.FORBIDDEN,
+            "Shared workspace operations are disabled in the public demo.",
+            "Explore the frozen review queue and save scenarios in your browser.",
+            status_code=403,
+        )
+
+
+scenario_router = APIRouter(
+    prefix="/api/scenarios",
+    dependencies=[Depends(require_private_workspace)],
+)
+
+
 def idempotency_key(
     request: Request, value: str | None = Header(default=None, alias="Idempotency-Key")
 ) -> str:
@@ -353,7 +370,10 @@ def get_facility_evidence(
     return svc.evidence(facility_id, capability_id)
 
 
-@app.post("/api/facilities/{facility_id}/override")
+@app.post(
+    "/api/facilities/{facility_id}/override",
+    dependencies=[Depends(require_private_workspace)],
+)
 def create_facility_override(
     facility_id: str,
     payload: OverrideRequest,
@@ -365,7 +385,11 @@ def create_facility_override(
     return svc.override(facility_id, payload, current_actor, key, current_request_id)
 
 
-@app.post("/api/verification/items", response_model=VerificationItem)
+@app.post(
+    "/api/verification/items",
+    dependencies=[Depends(require_private_workspace)],
+    response_model=VerificationItem,
+)
 def create_verification_item(
     payload: VerificationItemCreate,
     svc: MedicalDesertService = Depends(service),
@@ -398,7 +422,11 @@ def get_external_verification_evidence(
     return svc.external_verification(item_id, current_actor)
 
 
-@app.post("/api/verification/items/{item_id}/decision", response_model=VerificationItem)
+@app.post(
+    "/api/verification/items/{item_id}/decision",
+    dependencies=[Depends(require_private_workspace)],
+    response_model=VerificationItem,
+)
 def decide_verification_item(
     item_id: str,
     payload: VerificationDecision,
@@ -410,7 +438,7 @@ def decide_verification_item(
     return svc.decide_verification_item(item_id, payload, current_actor, key, current_request_id)
 
 
-@app.post("/api/scenarios", response_model=Scenario)
+@scenario_router.post("", response_model=Scenario)
 def create_scenario(
     payload: ScenarioCreate,
     svc: MedicalDesertService = Depends(service),
@@ -421,7 +449,7 @@ def create_scenario(
     return svc.create_scenario(payload, current_actor, key, current_request_id)
 
 
-@app.get("/api/scenarios", response_model=list[Scenario])
+@scenario_router.get("", response_model=list[Scenario])
 def list_scenarios(
     svc: MedicalDesertService = Depends(service),
     current_actor: Actor = Depends(actor),
@@ -429,7 +457,7 @@ def list_scenarios(
     return svc.store.list_scenarios(current_actor.actor_id)
 
 
-@app.get("/api/scenarios/{scenario_id}", response_model=Scenario)
+@scenario_router.get("/{scenario_id}", response_model=Scenario)
 def get_scenario(
     scenario_id: str,
     svc: MedicalDesertService = Depends(service),
@@ -438,7 +466,7 @@ def get_scenario(
     return svc.get_scenario(scenario_id, current_actor)
 
 
-@app.put("/api/scenarios/{scenario_id}", response_model=Scenario)
+@scenario_router.put("/{scenario_id}", response_model=Scenario)
 def update_scenario(
     scenario_id: str,
     payload: ScenarioUpdate,
@@ -450,7 +478,7 @@ def update_scenario(
     return svc.update_scenario(scenario_id, payload, current_actor, key, current_request_id)
 
 
-@app.get("/api/scenarios/{scenario_id}/changes", response_model=list[ScenarioChange])
+@scenario_router.get("/{scenario_id}/changes", response_model=list[ScenarioChange])
 def get_scenario_changes(
     scenario_id: str,
     svc: MedicalDesertService = Depends(service),
@@ -459,8 +487,8 @@ def get_scenario_changes(
     return svc.scenario_changes(scenario_id, current_actor)
 
 
-@app.get("/api/scenarios/{scenario_id}/exports/json")
-@app.get("/api/scenarios/{scenario_id}/export.json", include_in_schema=False)
+@scenario_router.get("/{scenario_id}/exports/json")
+@scenario_router.get("/{scenario_id}/export.json", include_in_schema=False)
 def export_scenario_json(
     scenario_id: str,
     svc: MedicalDesertService = Depends(service),
@@ -473,8 +501,8 @@ def export_scenario_json(
     )
 
 
-@app.get("/api/scenarios/{scenario_id}/exports/csv")
-@app.get("/api/scenarios/{scenario_id}/export.csv", include_in_schema=False)
+@scenario_router.get("/{scenario_id}/exports/csv")
+@scenario_router.get("/{scenario_id}/export.csv", include_in_schema=False)
 def export_scenario_csv(
     scenario_id: str,
     svc: MedicalDesertService = Depends(service),
@@ -487,7 +515,7 @@ def export_scenario_csv(
     )
 
 
-@app.get("/api/scenarios/{scenario_id}/decision-brief")
+@scenario_router.get("/{scenario_id}/decision-brief")
 def export_decision_brief(
     scenario_id: str,
     svc: MedicalDesertService = Depends(service),
@@ -519,13 +547,14 @@ def create_referral_shortlist(
 if get_settings().referral_enabled:
     app.post("/api/referral/shortlist", response_model=ReferralShortlist)(create_referral_shortlist)
 
+app.include_router(scenario_router)
 static_directory = Path(__file__).resolve().parents[1] / "presentation" / "static"
 if (static_directory / "index.html").is_file():
     app.mount("/", StaticFiles(directory=static_directory, html=True), name="application")
 
 
 def run() -> None:
-    port = int(os.environ.get("DATABRICKS_APP_PORT", "8000"))
+    port = int(os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("PORT") or "8000")
     uvicorn.run("medical_desert.api.main:app", host="0.0.0.0", port=port)
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from medical_desert.domain.models import IdentityMode, ProductRole
@@ -50,6 +50,19 @@ class Settings(BaseSettings):
     mlflow_experiment_name: str = "/Shared/medical-desert-planner"
     tavily_mode: str = "cached"
     tavily_api_key: str | None = Field(default=None, alias="TAVILY_API_KEY", repr=False)
+
+    @model_validator(mode="after")
+    def validate_public_demo(self) -> Settings:
+        if self.identity_mode == IdentityMode.PUBLIC_DEMO and (
+            self.databricks_enabled
+            or self.lakebase_enabled
+            or self.mlflow_enabled
+            or self.crisis_enabled
+            or self.referral_enabled
+            or self.tavily_mode != "cached"
+        ):
+            raise ValueError("Public demo requires frozen analytics and cached verification.")
+        return self
 
 
 @lru_cache

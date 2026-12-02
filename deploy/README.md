@@ -1,3 +1,21 @@
+# Public demo
+
+The root Dockerfile packages the React planner and its FastAPI API on one
+origin. It serves the frozen Darbhanga snapshot anonymously, keeps the review
+queue read-only, and handles scenario saves in the visitor’s browser. Cached
+external verification makes no outbound requests. The image needs no keys,
+external database, or persistent volume.
+
+```sh
+docker build -t careaxiom-public-demo .
+docker run --rm -p 8000:8000 careaxiom-public-demo
+```
+
+Open `http://localhost:8000/`. On Railway, deploy the repository root as a
+Dockerfile service, use `/api/health` as the deployment healthcheck path, and
+generate an HTTPS domain. The app listens on Railway’s injected `PORT`.
+`/api/health` reports `identity_mode: public_demo` when the profile is active.
+
 # Databricks App packaging
 
 `scripts/package_app.py` builds the React frontend into

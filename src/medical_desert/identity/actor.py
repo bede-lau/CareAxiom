@@ -13,6 +13,13 @@ class ActorProvider:
         forwarded_user: str | None,
         forwarded_email: str | None,
     ) -> Actor:
+        if self.settings.identity_mode == IdentityMode.PUBLIC_DEMO:
+            return Actor(
+                actor_id="public-demo-visitor",
+                display_name="Demo visitor",
+                roles=[ProductRole.PLANNER],
+                identity_mode=IdentityMode.PUBLIC_DEMO,
+            )
         if self.settings.identity_mode == IdentityMode.SINGLE_TEAM_DEMO:
             return Actor(
                 actor_id=self.settings.demo_actor_id,

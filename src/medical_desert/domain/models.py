@@ -26,6 +26,7 @@ class ProductRole(StrEnum):
 class IdentityMode(StrEnum):
     FULL_RBAC = "full_rbac"
     SINGLE_TEAM_DEMO = "single_team_demo"
+    PUBLIC_DEMO = "public_demo"
 
 
 class SupportBand(StrEnum):
@@ -317,6 +318,7 @@ class DocumentaryQueryResult(APIModel):
     assumptions: list[str]
     source_bundle_id: str
     policy_version: str
+    evidence_snapshot_id: str | None = None
     materialization_version: int
     materialization_state: MaterializationState
     trace_id: str

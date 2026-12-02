@@ -51,6 +51,12 @@ export interface RegionResult {
   dispersionKm: number;
   materializationState: "applied" | "pending" | "failed" | "blocked_dependency";
   traceId: string;
+  snapshot?: {
+    resultId: string;
+    sourceBundleId: string;
+    policyVersion: string;
+    evidenceSnapshotId: string;
+  };
   facilityOptions: Array<{
     id: string;
     name: string;
@@ -160,6 +166,7 @@ export interface Scenario {
   policyVersion: string;
   evidenceSnapshotId: string;
   traceId: string;
+  savedResult?: RegionResult;
   changeSummary: Array<{
     field: string;
     prior: string;
@@ -172,6 +179,7 @@ export interface HealthResponse {
   state: HealthState;
   traceId: string;
   snapshotVersion: string;
+  publicDemo?: boolean;
   components: Array<{
     name: string;
     state: HealthState;

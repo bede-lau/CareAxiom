@@ -44,7 +44,7 @@ import {
   type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
-import { apiClient } from "./api/client";
+import { apiClient, savePublicScenario, type ScenarioDraft } from "./api/client";
 import { IndiaMap } from "./components/IndiaMap";
 import type {
   CapabilityId,
@@ -117,6 +117,7 @@ export function App() {
   const [reopenedScenario, setReopenedScenario] = useState<Scenario | null>(null);
 
   const healthQuery = useQuery({ queryKey: ["health"], queryFn: apiClient.getHealth });
+  const publicDemo = healthQuery.data?.publicDemo === true;
   const capabilitiesQuery = useQuery({ queryKey: ["capabilities"], queryFn: apiClient.getCapabilities });
   const geographiesQuery = useQuery({ queryKey: ["geographies"], queryFn: apiClient.getGeographies });
   const resultsQuery = useQuery({
@@ -137,14 +138,29 @@ export function App() {
     queryKey: ["verification"],
     queryFn: apiClient.getVerificationQueue,
   });
+  const results = resultsQuery.data ?? [];
+  const selectedRegion =
+    results.find((region) => region.id === selectedRegionId) ?? results[0];
+  const selectedFacility = facilityQuery.data;
+  const canSaveScenario = Boolean(
+    healthQuery.data &&
+      (!publicDemo || (selectedRegion?.snapshot && !resultsQuery.isPlaceholderData && !resultsQuery.error)),
+  );
   const scenariosQuery = useQuery({
-    queryKey: ["scenarios"],
-    queryFn: apiClient.listScenarios,
+    queryKey: ["scenarios", publicDemo],
+    queryFn: () => apiClient.listScenarios(publicDemo),
+    enabled: Boolean(healthQuery.data),
   });
   const saveScenarioMutation = useMutation({
-    mutationFn: apiClient.saveScenario,
+    mutationFn: async (draft: ScenarioDraft) => {
+      if (publicDemo) {
+        if (!selectedRegion || !canSaveScenario) throw new Error("Wait for the evidence result and try again.");
+        return savePublicScenario(draft, selectedRegion);
+      }
+      return apiClient.saveScenario(draft);
+    },
     onSuccess: (scenario) => {
-      queryClient.setQueryData<Scenario[]>(["scenarios"], (current = []) => [
+      queryClient.setQueryData<Scenario[]>(["scenarios", publicDemo], (current = []) => [
         scenario,
         ...current.filter((item) => item.id !== scenario.id),
       ]);
@@ -153,10 +169,6 @@ export function App() {
     },
   });
 
-  const results = resultsQuery.data ?? [];
-  const selectedRegion =
-    results.find((region) => region.id === selectedRegionId) ?? results[0];
-  const selectedFacility = facilityQuery.data;
   const activeError =
     view === "planner"
       ? resultsQuery.error ??
@@ -199,11 +211,10 @@ export function App() {
       geography,
       radiusKm,
       selectedRegionIds: selectedRegion ? [selectedRegion.id] : [],
-      facilityIds: selectedFacility ? [selectedFacility.id] : [],
+      facilityIds: selectedRegion?.facilityOptions.some((facility) => facility.id === selectedFacilityId)
+        ? [selectedFacilityId]
+        : [],
       notes: scenarioNotes,
-      sourceBundleId: "virtue-foundation-2026-07",
-      policyVersion: `${capabilityId}-0.2.0`,
-      evidenceSnapshotId: "evidence-2026-07-19T0800Z",
     });
   };
 
@@ -274,7 +285,7 @@ export function App() {
             ))}
           </nav>
           <div className="nav-footer">
-            <span>Single-team demo</span>
+            <span>{publicDemo ? "Public demo" : "Single-team demo"}</span>
             <small>Referral Copilot off</small>
           </div>
         </aside>
@@ -304,6 +315,8 @@ export function App() {
               rightRailOpen={rightRailOpen}
               crisisEnabled={crisisEnabled}
               isFetching={resultsQuery.isFetching}
+              publicDemo={publicDemo}
+              canSaveScenario={canSaveScenario}
               onCapabilityChange={(value) => {
                 setCapabilityId(value);
                 setSelectedFacilityId(
@@ -323,6 +336,8 @@ export function App() {
           {view === "verification" && (
             <VerificationView
               items={queueQuery.data ?? []}
+              canEdit={Boolean(healthQuery.data) && !publicDemo}
+              publicDemo={publicDemo}
               onOpenFacility={(facilityId) => {
                 setSelectedFacilityId(facilityId);
                 setRightRailOpen(true);
@@ -334,6 +349,8 @@ export function App() {
             <ScenariosView
               scenarios={scenariosQuery.data ?? []}
               reopenedScenario={reopenedScenario}
+              publicDemo={publicDemo}
+              canSaveScenario={canSaveScenario}
               onCreate={openSaveDialog}
               onReopen={(scenario) => {
                 setCapabilityId(scenario.capabilityId);
@@ -363,6 +380,7 @@ export function App() {
               <div>
                 <span className="eyebrow">Immutable snapshot</span>
                 <h2 id="save-scenario-title">Save planning scenario</h2>
+                {publicDemo && <p>Saved in this browser, including any notes you add.</p>}
               </div>
               <button className="icon-button" type="button" aria-label="Close" onClick={() => setSaveOpen(false)}>
                 <X size={18} />
@@ -370,12 +388,13 @@ export function App() {
             </div>
             <label className="field">
               <span>Name</span>
-              <input value={scenarioName} onChange={(event) => setScenarioName(event.target.value)} />
+              <input value={scenarioName} maxLength={200} onChange={(event) => setScenarioName(event.target.value)} />
             </label>
             <label className="field">
               <span>Decision notes</span>
               <textarea
                 rows={4}
+                maxLength={10000}
                 value={scenarioNotes}
                 onChange={(event) => setScenarioNotes(event.target.value)}
                 placeholder="Record assumptions, validation needs, and decision rationale."
@@ -401,7 +420,7 @@ export function App() {
                 className="primary-button"
                 type="button"
                 onClick={saveCurrentScenario}
-                disabled={saveScenarioMutation.isPending}
+                disabled={saveScenarioMutation.isPending || !canSaveScenario}
               >
                 <Save size={16} />
                 {saveScenarioMutation.isPending ? "Saving…" : "Save scenario"}
@@ -434,6 +453,8 @@ interface PlannerViewProps {
   rightRailOpen: boolean;
   crisisEnabled: boolean;
   isFetching: boolean;
+  publicDemo: boolean;
+  canSaveScenario: boolean;
   onCapabilityChange: (value: CapabilityId) => void;
   onGeographyChange: (value: string) => void;
   onRadiusChange: (value: number) => void;
@@ -499,7 +520,9 @@ function PlannerView(props: PlannerViewProps) {
           <div>
             <span className="eyebrow">Default workspace</span>
             <h1>Planner</h1>
-            <p>Find weak nearby documentary support without treating missing records as missing care.</p>
+            <p>{props.publicDemo
+              ? "Explore documentary evidence from the frozen Darbhanga snapshot. Confirm current services independently."
+              : "Find weak nearby documentary support without treating missing records as missing care."}</p>
           </div>
           <div className="page-actions">
             <button
@@ -511,7 +534,7 @@ function PlannerView(props: PlannerViewProps) {
               <CloudLightning size={16} />
               Crisis overlay
             </button>
-            <button className="primary-button" type="button" onClick={props.onSave}>
+            <button className="primary-button" type="button" onClick={props.onSave} disabled={!props.canSaveScenario}>
               <Save size={16} />
               Save scenario
             </button>
@@ -863,9 +886,13 @@ function TrustDesk({
 
 function VerificationView({
   items,
+  canEdit,
+  publicDemo,
   onOpenFacility,
 }: {
   items: VerificationItem[];
+  canEdit: boolean;
+  publicDemo: boolean;
   onOpenFacility: (facilityId: string) => void;
 }) {
   const queryClient = useQueryClient();
@@ -896,7 +923,9 @@ function VerificationView({
         <div>
           <span className="eyebrow">Supporting review workflow</span>
           <h1>Data Readiness Desk</h1>
-          <p>Review records by expected impact on planning decisions, not generic data-quality severity.</p>
+          <p>{publicDemo
+            ? "Inspect flagged records and cached verification in this read-only queue."
+            : "Review records by expected impact on planning decisions, not generic data-quality severity."}</p>
         </div>
         <span className="formula-chip"><Filter size={14} />Priority formula v0.1</span>
       </div>
@@ -1004,6 +1033,7 @@ function VerificationView({
                 </div>
               )}
             </section>
+            {canEdit && <>
             <label className="field">
               <span>Decision reason</span>
               <textarea
@@ -1036,6 +1066,7 @@ function VerificationView({
                 </div>
               </div>
             )}
+            </>}
           </section>
         )}
       </div>
@@ -1046,12 +1077,16 @@ function VerificationView({
 function ScenariosView({
   scenarios,
   reopenedScenario,
+  publicDemo,
+  canSaveScenario,
   onCreate,
   onReopen,
   onCompare,
 }: {
   scenarios: Scenario[];
   reopenedScenario: Scenario | null;
+  publicDemo: boolean;
+  canSaveScenario: boolean;
   onCreate: () => void;
   onReopen: (scenario: Scenario) => void;
   onCompare: (scenario: Scenario) => void;
@@ -1077,9 +1112,11 @@ function ScenariosView({
         <div>
           <span className="eyebrow">Reproducible decisions</span>
           <h1>Scenarios</h1>
-          <p>Save assumptions and evidence snapshots, reopen the original result, and compare it with current data.</p>
+          <p>{publicDemo
+            ? "Save and reopen planning scenarios on this browser, or export them to keep a copy."
+            : "Save assumptions and evidence snapshots, reopen the original result, and compare it with current data."}</p>
         </div>
-        <button className="primary-button" type="button" onClick={onCreate}><Plus size={16} />New scenario</button>
+        <button className="primary-button" type="button" onClick={onCreate} disabled={!canSaveScenario}><Plus size={16} />New scenario</button>
       </div>
       <div className="scenario-layout">
         <section className="scenario-list">
@@ -1117,7 +1154,13 @@ function ScenariosView({
               <div><span>Evidence snapshot</span><strong>{selected.evidenceSnapshotId}</strong></div>
               <div><span>Policy version</span><strong>{selected.policyVersion}</strong></div>
             </div>
-            <section className="compare-section">
+            {selected.savedResult ? (
+              <section className="notes-section">
+                <h3>Saved documentary result</h3>
+                <p>{selected.savedResult.documentaryLabel}</p>
+                <p>{selected.savedResult.supportedFacilities} supported records out of {selected.savedResult.observedFacilities} observed.</p>
+              </section>
+            ) : <section className="compare-section">
               <div className="section-heading compact">
                 <div>
                   <span className="eyebrow">Current vs saved</span>
@@ -1136,7 +1179,7 @@ function ScenariosView({
               )) : (
                 <div className="empty-state"><Check size={18} />No material changes since this snapshot.</div>
               )}
-            </section>
+            </section>}
             <section className="notes-section">
               <h3>Decision notes</h3>
               <p>{selected.notes || "No notes recorded."}</p>

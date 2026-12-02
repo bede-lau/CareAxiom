@@ -452,6 +452,7 @@ class MedicalDesertService:
             ],
             source_bundle_id=self.analytics.source_bundle_id,
             policy_version=self.analytics.policy_version,
+            evidence_snapshot_id=self.analytics.evidence_snapshot_id,
             materialization_version=materialization_version,
             materialization_state=materialization_state,
             trace_id=trace_id,

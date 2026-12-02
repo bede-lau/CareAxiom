@@ -25,7 +25,13 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 const STORAGE_KEY = "careaxiom-scenarios-v1";
+const PUBLIC_SCENARIOS_KEY = "careaxiom-public-scenarios-v1";
 const DEMO_FALLBACK_ENABLED = import.meta.env.VITE_DEMO_FALLBACK === "true";
+
+export type ScenarioDraft = Pick<
+  Scenario,
+  "name" | "capabilityId" | "geography" | "radiusKm" | "selectedRegionIds" | "facilityIds" | "notes"
+> & Partial<Pick<Scenario, "sourceBundleId" | "policyVersion" | "evidenceSnapshotId">>;
 
 type JsonObject = Record<string, unknown>;
 
@@ -136,6 +142,7 @@ interface BackendDocumentaryResult {
   external_validation_required: boolean;
   source_bundle_id: string;
   policy_version: string;
+  evidence_snapshot_id?: string | null;
   materialization_state: "pending" | "applied" | "failed" | "blocked_dependency";
   trace_id: string;
 }
@@ -307,6 +314,14 @@ function mapDocumentaryResult(value: BackendDocumentaryResult): RegionResult {
     dispersionKm: typeof metadata.dispersion_km === "number" ? metadata.dispersion_km : 0,
     materializationState: value.materialization_state,
     traceId: value.trace_id,
+    snapshot: value.evidence_snapshot_id
+      ? {
+          resultId: value.result_id,
+          sourceBundleId: value.source_bundle_id,
+          policyVersion: value.policy_version,
+          evidenceSnapshotId: value.evidence_snapshot_id,
+        }
+      : undefined,
     facilityOptions: value.facilities.map((facility) => ({
       id: facility.facility_id,
       name: facility.name,
@@ -470,14 +485,39 @@ function mapScenario(value: BackendScenario): Scenario {
   };
 }
 
-function loadLocalScenarios(): Scenario[] {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) return initialScenarios;
+function loadLocalScenarios(key: string, fallback: Scenario[] = []): Scenario[] {
+  const stored = localStorage.getItem(key);
+  if (!stored) return fallback;
   try {
-    return JSON.parse(stored) as Scenario[];
+    const scenarios: unknown = JSON.parse(stored);
+    return Array.isArray(scenarios) ? scenarios : fallback;
   } catch {
-    return initialScenarios;
+    return fallback;
   }
+}
+
+export function savePublicScenario(draft: ScenarioDraft, result: RegionResult): Scenario {
+  if (!result.snapshot) throw new Error("Wait for the frozen evidence result and try again.");
+
+  const now = new Date().toISOString();
+  const scenario: Scenario = {
+    ...draft,
+    id: crypto.randomUUID(),
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+    sourceBundleId: result.snapshot.sourceBundleId,
+    policyVersion: result.snapshot.policyVersion,
+    evidenceSnapshotId: result.snapshot.evidenceSnapshotId,
+    traceId: result.traceId,
+    savedResult: result,
+    changeSummary: [],
+  };
+  localStorage.setItem(
+    PUBLIC_SCENARIOS_KEY,
+    JSON.stringify([scenario, ...loadLocalScenarios(PUBLIC_SCENARIOS_KEY)]),
+  );
+  return scenario;
 }
 
 export const apiClient = {
@@ -488,12 +528,14 @@ export const apiClient = {
           status: "healthy" | "degraded";
           components: Record<string, { status: string; detail: string }>;
           dataset_snapshot_version: string;
+          identity_mode?: string;
           timestamp: string;
         }>("/health");
         return {
           state: value.status,
           traceId: `health:${value.timestamp}`,
           snapshotVersion: value.dataset_snapshot_version,
+          publicDemo: value.identity_mode === "public_demo",
           components: Object.entries(value.components).map(([name, component]) => ({
             name: titleCase(name),
             state:
@@ -630,14 +672,14 @@ export const apiClient = {
       }),
     );
   },
-  listScenarios: () =>
-    withServiceFallback(
+  listScenarios: async (publicDemo = false) => {
+    if (publicDemo) return loadLocalScenarios(PUBLIC_SCENARIOS_KEY);
+    return withServiceFallback(
       async () => (await request<BackendScenario[]>("/scenarios")).map(mapScenario),
-      loadLocalScenarios(),
-    ),
-  saveScenario: async (
-    scenario: Omit<Scenario, "id" | "createdAt" | "updatedAt" | "version" | "traceId" | "changeSummary">,
-  ) =>
+      DEMO_FALLBACK_ENABLED ? loadLocalScenarios(STORAGE_KEY, initialScenarios) : [],
+    );
+  },
+  saveScenario: async (scenario: ScenarioDraft) =>
     mapScenario(
       await request<BackendScenario>("/scenarios", {
         method: "POST",

@@ -610,7 +610,12 @@ class MedicalDesertService:
         )
         now = utc_now()
         item = VerificationItem(
-            item_id=f"verify-{uuid4()}",
+            item_id=(
+                f"verify-{sha256(idempotency_key.encode()).hexdigest()[:32]}"
+                if self.settings.identity_mode.value == "public_demo"
+                and idempotency_key.startswith("bootstrap-geography-")
+                else f"verify-{uuid4()}"
+            ),
             facility_id=payload.facility_id,
             capability_id=payload.capability_id,
             question=payload.question,

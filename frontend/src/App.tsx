@@ -538,6 +538,15 @@ function PlannerView(props: PlannerViewProps) {
               <Save size={16} />
               Save scenario
             </button>
+            <button
+              className="rail-toggle"
+              type="button"
+              aria-label={props.rightRailOpen ? "Close detail panel" : "Open detail panel"}
+              aria-expanded={props.rightRailOpen}
+              onClick={props.onRightRailToggle}
+            >
+              {props.rightRailOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+            </button>
           </div>
         </div>
 
@@ -655,15 +664,6 @@ function PlannerView(props: PlannerViewProps) {
           </div>
         </section>
       </section>
-
-      <button
-        className="rail-toggle"
-        type="button"
-        aria-label={props.rightRailOpen ? "Close detail panel" : "Open detail panel"}
-        onClick={props.onRightRailToggle}
-      >
-        {props.rightRailOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
-      </button>
 
       {props.rightRailOpen && props.selectedRegion && (
         <aside className="detail-rail" aria-label="Selected result details">

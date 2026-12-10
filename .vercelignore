@@ -1,0 +1,7 @@
+pyproject.toml
+uv.lock
+tests/
+reports/
+test-results/
+node_modules/
+.venv/

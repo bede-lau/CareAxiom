@@ -263,7 +263,9 @@ class MedicalDesertService:
             float(facility["longitude"]),
         )
 
-    def query(self, query: DocumentaryQuery) -> DocumentaryQueryResult:
+    def query(
+        self, query: DocumentaryQuery, *, include_survey: bool = True
+    ) -> DocumentaryQueryResult:
         geography = self.analytics.get_geography(query.geography_id)
         if geography is None:
             raise ApplicationError(
@@ -370,8 +372,10 @@ class MedicalDesertService:
         classification = classify_region(qualifying, assessability.observed_record_assessability)
         survey = (
             self.analytics.get_survey_context(self.analytics.survey_district_id)
-            if geography.district == self.settings.focus_district
-            or geography.geography_type.value == "district"
+            if include_survey and (
+                geography.district == self.settings.focus_district
+                or geography.geography_type.value == "district"
+            )
             else None
         )
         materialization_version = max(review_versions, default=0)

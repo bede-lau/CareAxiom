@@ -520,7 +520,61 @@ export function savePublicScenario(draft: ScenarioDraft, result: RegionResult): 
   return scenario;
 }
 
+export type VoiceLanguage = "en" | "ms" | "zh";
+
+export interface PlannerQuestion {
+  transcript: string;
+  language?: VoiceLanguage;
+  capability_id: CapabilityId;
+  geography_id: string;
+  radius_km: number;
+}
+
+export type PlannerClarification =
+  | "unsupported_request"
+  | "choose_capability"
+  | "choose_geography"
+  | "choose_radius";
+
+export type PlannerResult =
+  | { tool: "documentary_evidence"; data: BackendDocumentaryResult }
+  | { tool: "survey_context"; district_id: string; data: BackendSurveyContext | null }
+  | {
+      tool: "verification_queue";
+      count: number;
+      data: Array<{
+        item_id: string;
+        question: string;
+        recommended_action: string;
+        status: string;
+      }>;
+    };
+
+export interface PlannerAnswer {
+  scope: {
+    geography: BackendGeography;
+    capability_id: CapabilityId | null;
+    radius_km: number;
+  } | null;
+  clarification: PlannerClarification | null;
+  source_bundle_id: string | null;
+  evidence_snapshot_id: string | null;
+  coverage: "archived_fixture" | "connected_catalog" | null;
+  results: PlannerResult[];
+}
+
 export const apiClient = {
+  transcribePlannerNote: (audio: Blob, language?: VoiceLanguage) =>
+    request<{ transcript: string }>(`/planner/transcribe${language ? `?language=${language}` : ""}`, {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav" },
+      body: audio,
+    }),
+  askPlanner: (question: PlannerQuestion) =>
+    request<PlannerAnswer>("/planner/ask", {
+      method: "POST",
+      body: JSON.stringify(question),
+    }),
   getHealth: () =>
     withServiceFallback(
       async () => {

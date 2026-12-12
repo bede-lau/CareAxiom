@@ -17,7 +17,6 @@ import {
   FileDiff,
   FileJson,
   Filter,
-  HeartPulse,
   History,
   Info,
   Layers3,
@@ -44,8 +43,10 @@ import {
   type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
-import { apiClient, savePublicScenario, type ScenarioDraft } from "./api/client";
+import { apiClient, savePublicScenario, type PlannerAnswer, type ScenarioDraft } from "./api/client";
+import careAxiomLogo from "./assets/careaxiom.png";
 import { IndiaMap } from "./components/IndiaMap";
+import { PlannerAssistant } from "./components/PlannerAssistant";
 import type {
   CapabilityId,
   DocumentaryState,
@@ -241,7 +242,7 @@ export function App() {
           >
             <Menu size={20} />
           </button>
-          <div className="brand-mark" aria-hidden="true"><HeartPulse size={20} /></div>
+          <img className="brand-mark" src={careAxiomLogo} alt="" />
           <div>
             <strong>CareAxiom</strong>
             <span>Evidence-grounded planning workspace</span>
@@ -285,7 +286,7 @@ export function App() {
             ))}
           </nav>
           <div className="nav-footer">
-            <span>{publicDemo ? "Public demo" : "Single-team demo"}</span>
+            <span>{publicDemo ? "Open workspace" : "Planning workspace"}</span>
             <small>Referral Copilot off</small>
           </div>
         </aside>
@@ -296,7 +297,7 @@ export function App() {
               <AlertCircle size={18} />
               <div>
                 <strong>Service request failed</strong>
-                <span>{errorMessage(activeError)} No demo result was substituted.</span>
+                <span>{errorMessage(activeError)}</span>
               </div>
             </div>
           )}
@@ -325,6 +326,12 @@ export function App() {
               }}
               onGeographyChange={setGeography}
               onRadiusChange={setRadiusKm}
+              onAssistantScope={(scope) => {
+                if (scope.capability_id) setCapabilityId(scope.capability_id);
+                setGeography(scope.geography.geography_id);
+                setRadiusKm(scope.radius_km);
+                setRightRailOpen(true);
+              }}
               onRegionSelect={selectRegion}
               onFacilityChange={setSelectedFacilityId}
               onRightRailToggle={() => setRightRailOpen((value) => !value)}
@@ -458,6 +465,7 @@ interface PlannerViewProps {
   onCapabilityChange: (value: CapabilityId) => void;
   onGeographyChange: (value: string) => void;
   onRadiusChange: (value: number) => void;
+  onAssistantScope: (scope: NonNullable<PlannerAnswer["scope"]>) => void;
   onRegionSelect: (region: RegionResult) => void;
   onFacilityChange: (facilityId: string) => void;
   onRightRailToggle: () => void;
@@ -525,7 +533,7 @@ function PlannerView(props: PlannerViewProps) {
               : "Find weak nearby documentary support without treating missing records as missing care."}</p>
           </div>
           <div className="page-actions">
-            <button
+            {!props.publicDemo && <button
               className={props.crisisEnabled ? "secondary-button is-active" : "secondary-button"}
               type="button"
               onClick={props.onCrisisToggle}
@@ -533,7 +541,7 @@ function PlannerView(props: PlannerViewProps) {
             >
               <CloudLightning size={16} />
               Crisis overlay
-            </button>
+            </button>}
             <button className="primary-button" type="button" onClick={props.onSave} disabled={!props.canSaveScenario}>
               <Save size={16} />
               Save scenario
@@ -595,7 +603,14 @@ function PlannerView(props: PlannerViewProps) {
           </div>
         </section>
 
-        {props.crisisEnabled && (
+        <PlannerAssistant
+          geography_id={props.geography}
+          capability_id={props.capabilityId}
+          radius_km={props.radiusKm}
+          onApply={props.onAssistantScope}
+        />
+
+        {!props.publicDemo && props.crisisEnabled && (
           <div className="crisis-banner">
             <AlertTriangle size={17} />
             <div>
@@ -609,7 +624,7 @@ function PlannerView(props: PlannerViewProps) {
           <IndiaMap
             regions={props.results}
             selectedId={props.selectedRegion?.id ?? ""}
-            crisisEnabled={props.crisisEnabled}
+            crisisEnabled={!props.publicDemo && props.crisisEnabled}
             onSelect={props.onRegionSelect}
           />
           {props.isFetching && <div className="refresh-indicator"><RefreshCw size={15} />Updating results</div>}

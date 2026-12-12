@@ -11,6 +11,8 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
@@ -20,7 +22,23 @@ from medical_desert.adapters.databricks_sql import DatabricksSQLAdapter
 from medical_desert.adapters.demo_analytics import DemoAnalyticsAdapter
 from medical_desert.adapters.tavily import TavilyAdapter
 from medical_desert.adapters.tracing import MLflowTracingAdapter, NoopTracingAdapter
+from medical_desert.api.planner_voice import (
+    MAX_AUDIO_BYTES,
+    MAX_QUESTION_BYTES,
+    TRANSCRIPTION_MODEL,
+    RequestBudget,
+    Transcript,
+    read_bounded_body,
+    transcribe_audio,
+    validate_audio,
+)
 from medical_desert.application.errors import ApplicationError
+from medical_desert.application.planner_assistant import (
+    PlannerAnswer,
+    PlannerQuestion,
+    VoiceLanguage,
+    ask_planner,
+)
 from medical_desert.application.services import MedicalDesertService
 from medical_desert.config.settings import Settings, get_settings
 from medical_desert.domain.models import (
@@ -153,6 +171,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.service = service
     app.state.actor_provider = provider
+    app.state.transcription_budget = RequestBudget(per_client=8, total=36)
+    app.state.planner_budget = RequestBudget(per_client=45, total=240)
     bootstrap_actor = Actor(
         actor_id=settings.demo_actor_id,
         display_name="Medical Desert Planner bootstrap",
@@ -182,6 +202,10 @@ async def request_context(request: Request, call_next: RequestResponseEndpoint) 
     response = await call_next(request)
     response.headers["x-request-id"] = request.state.request_id
     response.headers["x-planning-boundary"] = PLANNING_BOUNDARY
+    if request.url.path in {"/api/planner/ask", "/api/planner/transcribe"}:
+        response.headers["cache-control"] = "no-store"
+        if response.status_code == 429:
+            response.headers["retry-after"] = "60"
     return response
 
 
@@ -308,6 +332,75 @@ def query_documentary_evidence(
     _: Actor = Depends(actor),
 ) -> DocumentaryQueryResult:
     return svc.query(payload)
+
+
+@app.post(
+    "/api/planner/transcribe",
+    response_model=Transcript,
+    openapi_extra={"requestBody": {
+        "required": True,
+        "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
+    }},
+)
+async def transcribe_planner_note(
+    request: Request, language: VoiceLanguage | None = None, _: Actor = Depends(actor)
+) -> Transcript:
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise ApplicationError(
+            ErrorCode.OPTIONAL_SERVICE_UNAVAILABLE, "Voice transcription is unavailable.",
+            "Type your question to use the planner.", status_code=503,
+        )
+    request.app.state.transcription_budget.require_request(request)
+    if request.headers.get("content-type", "").split(";")[0].lower() not in {
+        "audio/wav", "audio/wave", "audio/x-wav",
+    }:
+        raise ApplicationError(
+            ErrorCode.VALIDATION_ERROR, "A WAV recording is required.",
+            "Record or select another voice note.", status_code=415,
+        )
+    audio = await read_bounded_body(request, MAX_AUDIO_BYTES)
+    validate_audio(audio)
+    model = os.getenv("OPENAI_TRANSCRIPTION_MODEL", "").strip() or TRANSCRIPTION_MODEL
+    text = await transcribe_audio(audio, api_key=key, model=model, language=language)
+    return Transcript(transcript=text)
+
+
+planner_question_schema = PlannerQuestion.model_json_schema(
+    ref_template="#/components/schemas/{model}",
+)
+planner_question_schema.pop("$defs", None)
+
+
+@app.post(
+    "/api/planner/ask",
+    response_model=PlannerAnswer,
+    openapi_extra={"requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": planner_question_schema}},
+    }},
+)
+async def run_planner_question(
+    request: Request,
+    svc: MedicalDesertService = Depends(service),
+    _: Actor = Depends(actor),
+) -> PlannerAnswer:
+    request.app.state.planner_budget.require_request(request)
+    if request.headers.get("content-type", "").split(";")[0].lower() != "application/json":
+        raise ApplicationError(
+            ErrorCode.VALIDATION_ERROR, "A JSON planner question is required.",
+            "Submit the question again from the planner.", status_code=415,
+        )
+    body = await read_bounded_body(request, MAX_QUESTION_BYTES)
+    try:
+        payload = PlannerQuestion.model_validate_json(body)
+    except ValidationError:
+        raise ApplicationError(
+            ErrorCode.VALIDATION_ERROR, "Check the question and planner filters.",
+            "Enter a question of 1 to 1200 characters and choose a geography and radius.",
+            status_code=422,
+        ) from None
+    return await run_in_threadpool(ask_planner, payload, svc)
 
 
 @app.get("/api/regions/{region_id}", response_model=DocumentaryQueryResult)

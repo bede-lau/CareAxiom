@@ -35,6 +35,16 @@ A planner looking at a facility catalog cannot treat a row as "this hospital can
 
 Medical Desert Planner scores **documentary support** for three capability policies, shows NFHS-5 district indicators beside that score, and queues records whose PIN, city, and coordinates disagree. Every response carries a planning boundary: do not use the application for emergency dispatch, diagnosis, or confirmation of current service availability.
 
+## ▍Ask CareAxiom
+
+In the Planner, open **Ask CareAxiom** to type a question, record a voice note, or upload a browser-supported audio file. It understands supported planning requests in English, Bahasa Melayu, Mandarin, and mixed-language notes. Review the editable transcript before sending the question. The assistant can retrieve documentary evidence, NFHS-5 district survey estimates, or verification queue records. A request can select multiple sources and the assistant shows each source's results separately.
+
+The planner uses its selected geography, capability and straight-line radius when the request omits them. It recognizes named geographies from the available catalog and supports radius presets of 10, 25 and 50 km. The public deployment uses the archived Darbhanga dataset, which contains illustrative documentary records. A configured Databricks workspace uses its connected evidence catalog.
+
+To enable audio, supply `OPENAI_API_KEY` to the server process or deployment environment. The server uses `gpt-transcribe` by default. `OPENAI_TRANSCRIPTION_MODEL` can override it. Audio leaves the browser only after choosing **Transcribe** and is sent to OpenAI. Keep patient names and identifying details out of voice notes. Typed questions run through the same planner without a transcription provider.
+
+The browser converts audio up to one minute to mono 16 kHz PCM WAV. Transcription has a request deadline and per-client and per-process limits. Those process-local limits apply independently to each serverless instance.
+
 ## ▍The pipeline at a glance
 
 The shared source catalog is read-only: `databricks_virtue_foundation_dataset_dais_2026.virtue_foundation_dataset`. Stage 0 freezes a manifest and stops if the live tables drift from the committed contract.

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { AudioLines, ChevronDown, Mic, Square } from "lucide-react";
 import {
   apiClient,
+  facilityLabel,
   type PlannerAnswer,
   type PlannerClarification,
   type PlannerQuestion,
@@ -320,7 +321,10 @@ function ResultCard({ result }: { result: PlannerResult }) {
       {result.data.length > 0 && (
         <ul>
           {result.data.map((item) => (
-            <li key={item.item_id}>{item.question} <small>{item.status.replaceAll("_", " ")} · {item.recommended_action}</small></li>
+            <li key={item.item_id}>
+              <strong>{facilityLabel(item.facility_id)}</strong> · {item.question}
+              <small>{item.status.replaceAll("_", " ")} · {item.recommended_action}</small>
+            </li>
           ))}
         </ul>
       )}

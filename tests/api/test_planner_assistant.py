@@ -192,6 +192,9 @@ def test_all_tools_return_their_existing_data_and_use_selected_scope(
     ]
     assert queue["count"] == len(matched)
     assert [item["item_id"] for item in queue["data"]] == [item["item_id"] for item in matched[:10]]
+    assert [row["facility_id"] for row in queue["data"]] == [
+        row["facility_id"] for row in matched[:10]
+    ]
 
 
 @pytest.mark.hypothesis

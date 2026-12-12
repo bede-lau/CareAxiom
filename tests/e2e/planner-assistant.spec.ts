@@ -74,6 +74,8 @@ for (const source of ["upload", "microphone"] as const) {
     } else {
       await expect(assistant.getByRole("heading", { name: "Verification queue" })).toBeVisible();
       await expect(assistant.getByText(/records match this scope/)).toBeVisible();
+      await expect(assistant.getByText("Lifecare Hospital", { exact: true })).toBeVisible();
+      await expect(assistant.getByText("Skin Hair Laser Clinic", { exact: true })).toBeVisible();
     }
   });
 }

@@ -439,6 +439,10 @@ const knownFacilityNames = new Map(
   facilities.map((facility) => [facility.id, facility.name]),
 );
 
+export function facilityLabel(id: string) {
+  return knownFacilityNames.get(id) ?? id;
+}
+
 function mapVerification(value: BackendVerificationItem): VerificationItem {
   const mappedStatus: VerificationItem["status"] =
     value.status === "open" || value.status === "in_review" || value.status === "deferred" || value.status === "unresolved"
@@ -448,7 +452,7 @@ function mapVerification(value: BackendVerificationItem): VerificationItem {
   return {
     id: value.item_id,
     facilityId: value.facility_id,
-    facilityName: knownFacilityNames.get(value.facility_id) ?? value.facility_id,
+    facilityName: facilityLabel(value.facility_id),
     issue,
     whyItMatters: value.why_it_matters,
     capability: titleCase(value.capability_id),
@@ -544,6 +548,7 @@ export type PlannerResult =
       count: number;
       data: Array<{
         item_id: string;
+        facility_id: string;
         question: string;
         recommended_action: string;
         status: string;

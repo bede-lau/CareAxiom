@@ -57,6 +57,7 @@ class SurveyRead(APIModel):
 
 class QueueEntry(APIModel):
     item_id: str
+    facility_id: str
     question: str
     recommended_action: str
     status: str
@@ -489,6 +490,7 @@ def read_queue(items: list[VerificationItem], scope: PlannerScope) -> Verificati
         data=[
             QueueEntry(
                 item_id=item.item_id,
+                facility_id=item.facility_id,
                 question=item.question,
                 recommended_action=item.recommended_action,
                 status=item.status,

@@ -524,11 +524,8 @@ export function savePublicScenario(draft: ScenarioDraft, result: RegionResult): 
   return scenario;
 }
 
-export type VoiceLanguage = "en" | "ms" | "zh";
-
 export interface PlannerQuestion {
   transcript: string;
-  language?: VoiceLanguage;
   capability_id: CapabilityId;
   geography_id: string;
   radius_km: number;
@@ -569,12 +566,6 @@ export interface PlannerAnswer {
 }
 
 export const apiClient = {
-  transcribePlannerNote: (audio: Blob, language?: VoiceLanguage) =>
-    request<{ transcript: string }>(`/planner/transcribe${language ? `?language=${language}` : ""}`, {
-      method: "POST",
-      headers: { "Content-Type": "audio/wav" },
-      body: audio,
-    }),
   askPlanner: (question: PlannerQuestion) =>
     request<PlannerAnswer>("/planner/ask", {
       method: "POST",

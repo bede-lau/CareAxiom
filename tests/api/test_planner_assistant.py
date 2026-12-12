@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import io
-import wave
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, given, settings
@@ -13,8 +10,7 @@ from hypothesis import strategies as st
 from starlette.datastructures import State
 
 from medical_desert.adapters.demo_analytics import DemoAnalyticsAdapter
-from medical_desert.api import main, planner_voice
-from medical_desert.application.errors import ApplicationError
+from medical_desert.api import main, planner_requests
 from medical_desert.application.planner_assistant import PlannerQuestion, plan_question
 from medical_desert.config.settings import Settings
 from medical_desert.domain.models import CapabilityId, IdentityMode
@@ -38,14 +34,6 @@ def question(transcript: str, **overrides: object) -> dict[str, object]:
     }
 
 
-def wav(frames: int = 16_000, rate: int = 16_000, channels: int = 1) -> bytes:
-    data = io.BytesIO()
-    with wave.open(data, "wb") as audio:
-        audio.setparams((channels, 2, rate, frames, "NONE", ""))
-        audio.writeframes(b"\x00\x00" * frames * channels)
-    return data.getvalue()
-
-
 @pytest.fixture
 def assistant_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     config = Settings(
@@ -55,8 +43,6 @@ def assistant_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     )
     monkeypatch.setattr(main, "get_settings", lambda: config)
     monkeypatch.setattr(main.app, "state", State())
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_TRANSCRIPTION_MODEL", raising=False)
     with TestClient(main.app) as client:
         yield client
 
@@ -278,23 +264,9 @@ def test_unrecognized_radius_never_silently_uses_planner_selection(radius: int, 
 
 
 @pytest.mark.hypothesis
-@given(
-    st.integers(min_value=1, max_value=8000),
-    st.sampled_from((8000, 16000, 44100)),
-    st.sampled_from((1, 2)),
-)
-def test_wav_validation_matches_pcm_contract(frames: int, rate: int, channels: int) -> None:
-    if frames >= 4000 and rate == 16000 and channels == 1:
-        planner_voice.validate_audio(wav(frames, rate, channels))
-    else:
-        with pytest.raises(ApplicationError):
-            planner_voice.validate_audio(wav(frames, rate, channels))
-
-
-@pytest.mark.hypothesis
 @given(st.lists(st.tuples(st.integers(min_value=0, max_value=200), st.integers(0, 9))))
-def test_voice_budget_enforces_client_and_process_limits(events) -> None:
-    budget = planner_voice.RequestBudget(per_client=3, total=8)
+def test_planner_budget_enforces_client_and_process_limits(events) -> None:
+    budget = planner_requests.RequestBudget(per_client=3, total=8)
     accepted = []
     for now, client in sorted(events):
         active = [(time, peer) for time, peer in accepted if time > now - 60]
@@ -304,86 +276,12 @@ def test_voice_budget_enforces_client_and_process_limits(events) -> None:
             accepted.append((now, client))
 
 
-def test_voice_failures_do_not_block_the_typed_route(assistant_client: TestClient) -> None:
-    audio = wav()
-    unavailable = assistant_client.post(
-        "/api/planner/transcribe", content=audio, headers={"content-type": "audio/wav"}
-    )
-    assert unavailable.status_code == 503
-    assert unavailable.headers["cache-control"] == "no-store"
-    assert (
-        assistant_client.post("/api/planner/ask", json=question("NFHS survey")).status_code == 200
-    )
-
-
-@pytest.mark.parametrize(
-    ("hint", "wire_value"), [(None, None), ("en", "en"), ("ms", "ms"), ("zh", "cmn")]
-)
-def test_audio_runs_through_provider_and_transcript_can_drive_tools(
-    assistant_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    hint: str | None,
-    wire_value: str | None,
-) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "key-for-offline-test")
-    audio = wav()
-    original_client = httpx.AsyncClient
-
-    def provider(request: httpx.Request) -> httpx.Response:
-        assert request.url == planner_voice.TRANSCRIPTION_URL
-        assert request.headers["authorization"] == "Bearer key-for-offline-test"
-        assert request.headers["content-type"].startswith("multipart/form-data;")
-        assert b'name="file"; filename="voice-note.wav"' in request.content
-        assert audio in request.content
-        assert b'name="model"\r\n\r\ngpt-transcribe' in request.content
-        assert b'name="language"' not in request.content
-        if wire_value is None:
-            assert b'name="languages[]"' not in request.content
-        else:
-            assert f'name="languages[]"\r\n\r\n{wire_value}'.encode() in request.content
-        return httpx.Response(200, json={"text": "   请显示达尔班加的资料核查清单。   "})
-
-    monkeypatch.setattr(
-        planner_voice.httpx,
-        "AsyncClient",
-        lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs),
-    )
-    response = assistant_client.post(
-        "/api/planner/transcribe",
-        params={"language": hint} if hint else {},
-        content=audio,
-        headers={"content-type": "audio/wav"},
-    )
+def test_planner_accepts_only_text_questions(assistant_client: TestClient) -> None:
+    audio = {"content": b"RIFF", "headers": {"content-type": "audio/wav"}}
+    assert "/api/planner/transcribe" not in main.app.openapi()["paths"]
+    assert assistant_client.post("/api/planner/transcribe", **audio).status_code in {404, 405}
+    assert assistant_client.post("/api/planner/ask", **audio).status_code == 415
+    response = assistant_client.post("/api/planner/ask", json=question("NFHS survey"))
     assert response.status_code == 200
-    assert response.json() == {"transcript": "请显示达尔班加的资料核查清单。"}
-    answer = assistant_client.post("/api/planner/ask", json=question(**response.json())).json()
-    assert [result["tool"] for result in answer["results"]] == [QUEUE]
-    assert answer["results"][0]["count"] > 0
-
-
-def test_invalid_and_rate_limited_uploads_never_reach_provider(
-    assistant_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "key-for-offline-test")
-    headers = {"content-type": "audio/wav"}
-    with patch.object(main, "transcribe_audio") as provider:
-        cases = [
-            ({"content-type": "audio/webm"}, wav(), 415),
-            (headers, b"this is not audio", 422),
-            (headers, wav()[:-12], 422),
-            (headers, wav(16000 * 60 + 1), 422),
-            (headers, b"a" * (planner_voice.MAX_AUDIO_BYTES + 1), 413),
-            ({**headers, "sec-fetch-site": "cross-site"}, wav(), 403),
-        ]
-        for request_headers, audio, status in cases:
-            resp = assistant_client.post(
-                "/api/planner/transcribe",
-                content=audio,
-                headers=request_headers,
-            )
-            assert resp.status_code == status
-        for _ in range(4):
-            resp = assistant_client.post("/api/planner/transcribe", content=b"", headers=headers)
-        assert resp.status_code == 429
-        assert resp.headers["retry-after"] == "60"
-        provider.assert_not_called()
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["results"][0]["tool"] == SURVEY

@@ -22,21 +22,11 @@ from medical_desert.adapters.databricks_sql import DatabricksSQLAdapter
 from medical_desert.adapters.demo_analytics import DemoAnalyticsAdapter
 from medical_desert.adapters.tavily import TavilyAdapter
 from medical_desert.adapters.tracing import MLflowTracingAdapter, NoopTracingAdapter
-from medical_desert.api.planner_voice import (
-    MAX_AUDIO_BYTES,
-    MAX_QUESTION_BYTES,
-    TRANSCRIPTION_MODEL,
-    RequestBudget,
-    Transcript,
-    read_bounded_body,
-    transcribe_audio,
-    validate_audio,
-)
+from medical_desert.api.planner_requests import MAX_QUESTION_BYTES, RequestBudget, read_bounded_body
 from medical_desert.application.errors import ApplicationError
 from medical_desert.application.planner_assistant import (
     PlannerAnswer,
     PlannerQuestion,
-    VoiceLanguage,
     ask_planner,
 )
 from medical_desert.application.services import MedicalDesertService
@@ -171,7 +161,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.service = service
     app.state.actor_provider = provider
-    app.state.transcription_budget = RequestBudget(per_client=8, total=36)
     app.state.planner_budget = RequestBudget(per_client=45, total=240)
     bootstrap_actor = Actor(
         actor_id=settings.demo_actor_id,
@@ -202,7 +191,7 @@ async def request_context(request: Request, call_next: RequestResponseEndpoint) 
     response = await call_next(request)
     response.headers["x-request-id"] = request.state.request_id
     response.headers["x-planning-boundary"] = PLANNING_BOUNDARY
-    if request.url.path in {"/api/planner/ask", "/api/planner/transcribe"}:
+    if request.url.path == "/api/planner/ask":
         response.headers["cache-control"] = "no-store"
         if response.status_code == 429:
             response.headers["retry-after"] = "60"
@@ -332,38 +321,6 @@ def query_documentary_evidence(
     _: Actor = Depends(actor),
 ) -> DocumentaryQueryResult:
     return svc.query(payload)
-
-
-@app.post(
-    "/api/planner/transcribe",
-    response_model=Transcript,
-    openapi_extra={"requestBody": {
-        "required": True,
-        "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
-    }},
-)
-async def transcribe_planner_note(
-    request: Request, language: VoiceLanguage | None = None, _: Actor = Depends(actor)
-) -> Transcript:
-    key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not key:
-        raise ApplicationError(
-            ErrorCode.OPTIONAL_SERVICE_UNAVAILABLE, "Voice transcription is unavailable.",
-            "Type your question to use the planner.", status_code=503,
-        )
-    request.app.state.transcription_budget.require_request(request)
-    if request.headers.get("content-type", "").split(";")[0].lower() not in {
-        "audio/wav", "audio/wave", "audio/x-wav",
-    }:
-        raise ApplicationError(
-            ErrorCode.VALIDATION_ERROR, "A WAV recording is required.",
-            "Record or select another voice note.", status_code=415,
-        )
-    audio = await read_bounded_body(request, MAX_AUDIO_BYTES)
-    validate_audio(audio)
-    model = os.getenv("OPENAI_TRANSCRIPTION_MODEL", "").strip() or TRANSCRIPTION_MODEL
-    text = await transcribe_audio(audio, api_key=key, model=model, language=language)
-    return Transcript(transcript=text)
 
 
 planner_question_schema = PlannerQuestion.model_json_schema(

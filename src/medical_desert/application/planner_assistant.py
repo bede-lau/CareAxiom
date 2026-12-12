@@ -17,7 +17,6 @@ from medical_desert.domain.models import (
     VerificationItem,
 )
 
-VoiceLanguage = Literal["en", "ms", "zh"]
 Radius = Literal[10, 25, 50]
 Tool = Literal["documentary_evidence", "survey_context", "verification_queue"]
 Clarification = Literal[
@@ -32,7 +31,7 @@ class PlannerQuestion(APIModel):
     transcript: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)
     ]
-    language: VoiceLanguage | None = None
+    language: Literal["en", "ms", "zh"] | None = None
     geography_id: Annotated[str, StringConstraints(min_length=1, max_length=120)]
     capability_id: CapabilityId
     radius_km: Radius

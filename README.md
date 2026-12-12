@@ -37,13 +37,9 @@ Medical Desert Planner scores **documentary support** for three capability polic
 
 ## ▍Ask CareAxiom
 
-In the Planner, open **Ask CareAxiom** to type a question, record a voice note, or upload a browser-supported audio file. It understands supported planning requests in English, Bahasa Melayu, Mandarin, and mixed-language notes. Review the editable transcript before sending the question. The assistant can retrieve documentary evidence, NFHS-5 district survey estimates, or verification queue records. A request can select multiple sources and the assistant shows each source's results separately.
+In the Planner, open **Ask CareAxiom** to type a question in English, Bahasa Melayu, Mandarin, or a mix of these languages. Leave out patient names and identifying details. The assistant can retrieve documentary evidence, NFHS-5 district survey estimates, or verification queue records. A request can select multiple sources and the assistant shows each source's results separately.
 
 The planner uses its selected geography, capability and straight-line radius when the request omits them. It recognizes named geographies from the available catalog and supports radius presets of 10, 25 and 50 km. The public deployment uses the archived Darbhanga dataset, which contains illustrative documentary records. A configured Databricks workspace uses its connected evidence catalog.
-
-To enable audio, supply `OPENAI_API_KEY` to the server process or deployment environment. The server uses `gpt-transcribe` by default. `OPENAI_TRANSCRIPTION_MODEL` can override it. Audio leaves the browser only after choosing **Transcribe** and is sent to OpenAI. Keep patient names and identifying details out of voice notes. Typed questions run through the same planner without a transcription provider.
-
-The browser converts audio up to one minute to mono 16 kHz PCM WAV. Transcription has a request deadline and per-client and per-process limits. Those process-local limits apply independently to each serverless instance.
 
 ## ▍The pipeline at a glance
 
